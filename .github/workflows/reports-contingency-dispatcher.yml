@@ -22,22 +22,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Validate dispatch and Telegram tokens
+      - name: Validate dispatch token
         env:
           REPORTS_DISPATCH_TOKEN: ${{ secrets.REPORTS_DISPATCH_TOKEN }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID_ENERGY }}
         run: |
           test -n "$REPORTS_DISPATCH_TOKEN" || { echo "::error::Missing REPORTS_DISPATCH_TOKEN"; exit 1; }
-          test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::Missing TELEGRAM_BOT_TOKEN"; exit 1; }
-          test -n "$TELEGRAM_CHAT_ID" || { echo "::error::Missing TELEGRAM_CHAT_ID_ENERGY"; exit 1; }
 
-      - name: Dispatch missing reports safely and notify Telegram
+      - name: Dispatch missing reports safely and record results
         env:
           GH_TOKEN: ${{ secrets.REPORTS_DISPATCH_TOKEN }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID_ENERGY }}
-          TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_MESSAGE_THREAD_ID }}
           FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
@@ -70,35 +63,35 @@ jobs:
               if recent and not force:
                 safe=any(run.get("status")=="in_progress" or run.get("conclusion")=="success" for run in recent)
                 if safe:
-                  results.append((label,"SKIP","scheduled run active or successful; duplicate avoided"))
+                  results.append((label,"SKIP","recent scheduled run active or successful; duplicate avoided"))
                   print(f"SKIP {repo}: recent scheduled run is active or successful; avoid duplicate Telegram delivery")
                   continue
               endpoint=base+f"/actions/workflows/{workflow}/dispatches"
               payload={"ref":"main"}
               req=urllib.request.Request(endpoint,data=json.dumps(payload).encode(),headers={**headers,"Content-Type":"application/json"},method="POST")
               with urllib.request.urlopen(req,timeout=20) as r:
-                results.append((label,"DISPATCH",f"HTTP {r.status}; request accepted"))
+                results.append((label,"DISPATCH",f"HTTP {r.status}; dispatch request accepted"))
                 print(f"DISPATCH {repo}: HTTP {r.status}")
             except Exception as e:
               results.append((label,"ERROR",str(e)[:250]))
               print(f"ERROR {repo}: {e}")
 
-          # Send a concise audit summary to the Energy Telegram channel/group.
-          lines=["🛡️ CONTINGÊNCIA — HUB RELATÓRIOS","Horário: "+datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),""]
+          timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat()
+          lines=["# Contingency audit log","",f"UTC: {timestamp}","", "| Report | Result | Details |","|---|---|---|"]
           for label,status,detail in results:
-            emoji={"DISPATCH":"🚨","SKIP":"✅","ERROR":"❌"}[status]
-            lines.append(f"{emoji} {label}: {status} — {detail}")
-          if not any(s=="DISPATCH" for _,s,_ in results):
-            lines.insert(2,"Nenhum novo disparo solicitado; execução normal/duplicidade protegida.")
-          message="\n".join(lines)
-          tg={"chat_id":os.environ["TELEGRAM_CHAT_ID"],"text":message}
-          thread=os.environ.get("TELEGRAM_THREAD_ID","").strip()
-          if thread: tg["message_thread_id"]=thread
-          req=urllib.request.Request("https://api.telegram.org/bot"+os.environ["TELEGRAM_BOT_TOKEN"]+"/sendMessage",data=json.dumps(tg).encode(),headers={"Content-Type":"application/json"},method="POST")
-          with urllib.request.urlopen(req,timeout=20) as r:
-            response=json.load(r)
-            if not response.get("ok"): raise RuntimeError("Telegram returned ok=false")
-            print("Telegram contingency summary sent.")
+            lines.append(f"| {label} | {status} | {detail.replace('|','/')} |")
+          summary="\n".join(lines)+"\n"
+          with open("contingency-audit.md","w",encoding="utf-8") as f:f.write(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:f.write(summary)
           if any(s=="ERROR" for _,s,_ in results):
-            raise RuntimeError("One or more report dispatches failed; Telegram summary sent.")
+            raise RuntimeError("One or more report dispatches failed; see audit summary and artifact.")
           PY
+
+      - name: Upload internal audit log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contingency-audit-log
+          path: contingency-audit.md
+          if-no-files-found: warn
+          retention-days: 90
