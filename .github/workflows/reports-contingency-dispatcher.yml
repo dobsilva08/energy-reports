@@ -54,17 +54,18 @@ jobs:
             try:
               req=urllib.request.Request(base+f"/actions/workflows/{workflow}/runs?per_page=20",headers=headers)
               with urllib.request.urlopen(req,timeout=20) as r:runs=json.load(r)
-              recent=[]
-              for run in runs.get("workflow_runs",[]):
-                created=run.get("created_at")
-                if created and run.get("event")=="schedule":
-                  dt=datetime.datetime.fromisoformat(created.replace("Z","+00:00"))
-                  if now-dt <= window:recent.append(run)
-              if recent and not force:
-                safe=any(run.get("status")=="in_progress" or run.get("conclusion")=="success" for run in recent)
-                if safe:
-                  results.append((label,"SKIP","recent scheduled run active or successful; duplicate avoided"))
-                  print(f"SKIP {repo}: recent scheduled run is active or successful; avoid duplicate Telegram delivery")
+              scheduled=[run for run in runs.get("workflow_runs",[]) if run.get("event")=="schedule" and run.get("created_at")]
+              latest=max(scheduled,key=lambda run:run["created_at"]) if scheduled else None
+              if latest and not force:
+                latest_dt=datetime.datetime.fromisoformat(latest["created_at"].replace("Z","+00:00"))
+                is_recent=now-latest_dt <= window
+                if is_recent and latest.get("status")=="in_progress":
+                  results.append((label,"SKIP","latest scheduled run is still in progress; duplicate avoided"))
+                  print(f"SKIP {repo}: latest scheduled run is in progress")
+                  continue
+                if is_recent and latest.get("status")=="completed" and latest.get("conclusion")=="success":
+                  results.append((label,"SKIP","latest scheduled run completed successfully; duplicate avoided"))
+                  print(f"SKIP {repo}: latest scheduled run completed successfully")
                   continue
               endpoint=base+f"/actions/workflows/{workflow}/dispatches"
               payload={"ref":"main"}
