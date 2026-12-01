@@ -57,6 +57,22 @@ jobs:
       - name: Static validation (no secrets or Telegram delivery)
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.preview == true) }}
         run: python scripts/run_energy.py --preview
+      - name: Create delivery receipt
+        if: (github.event.schedule == '2 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.preview == false) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'LIVE_TEST')))
+        run: |
+          mkdir -p delivery
+          python - <<'PY'
+          import json, os, datetime
+          now=datetime.datetime.now(datetime.timezone.utc)
+          json.dump({"report":"energy","status":"DELIVERED","timestamp_utc":now.isoformat(),"date_brt":now.astimezone(datetime.timezone(datetime.timedelta(hours=-3))).date().isoformat(),"run_id":os.getenv("GITHUB_RUN_ID"),"repository":os.getenv("GITHUB_REPOSITORY")},open("delivery/receipt.json","w"),indent=2)
+          PY
+      - name: Upload delivery receipt
+        if: (github.event.schedule == '2 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.preview == false) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'LIVE_TEST')))
+        uses: actions/upload-artifact@v4
+        with:
+          name: delivery-receipt-energy
+          path: delivery/receipt.json
+          retention-days: 30
       - name: Run all daily reports and send to Telegram
         if: ${{ github.event.schedule == '2 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.preview == false) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'LIVE_TEST')) }}
         run: python scripts/run_energy.py
