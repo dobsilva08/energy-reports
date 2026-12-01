@@ -41,17 +41,17 @@ jobs:
           token=os.environ["GH_TOKEN"]
           force=os.environ.get("FORCE","false").lower()=="true"
           repos=[
-            ("Energy","energy-reports","energy.yml"),
-            ("Metals","metals-reports","run-metals.yml"),
-            ("On-Chain","onchain-telegram-reporter","run-onchain.yml"),
-            ("Bonds","bonds-reports","bonds_unified.yml"),
-            ("On-Chain Intelligence","onchain-telegram-reporter","onchain-intelligence.yml"),
+            ("Energy","energy-reports","energy.yml","delivery-receipt-energy"),
+            ("Metals","metals-reports","run-metals.yml","delivery-receipt-metals"),
+            ("On-Chain","onchain-telegram-reporter","run-onchain.yml","delivery-receipt-onchain"),
+            ("Bonds","bonds-reports","bonds_unified.yml","delivery-receipt-bonds"),
+            ("On-Chain Intelligence","onchain-telegram-reporter","onchain-intelligence.yml","delivery-receipt-btc-intelligence"),
           ]
           now=datetime.datetime.now(datetime.timezone.utc)
           window=datetime.timedelta(hours=2)
           headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
           results=[]
-          for label,repo,workflow in repos:
+          for label,repo,workflow,receipt_name in repos:
             base=f"https://api.github.com/repos/dobsilva08/{repo}"
             try:
               req=urllib.request.Request(base+f"/actions/workflows/{workflow}/runs?per_page=30",headers=headers)
@@ -67,9 +67,14 @@ jobs:
                   print(f"SKIP {repo}/{workflow}: in progress")
                   continue
                 if is_recent and latest.get("status")=="completed" and latest.get("conclusion")=="success":
-                  results.append((label,"SKIP","recent execution succeeded; duplicate avoided"))
-                  print(f"SKIP {repo}/{workflow}: success")
-                  continue
+                  artifacts_req=urllib.request.Request(base+f"/actions/runs/{latest['id']}/artifacts",headers=headers)
+                  with urllib.request.urlopen(artifacts_req,timeout=20) as ar: artifacts=json.load(ar)
+                  receipt_ok=any(a.get("name")==receipt_name and not a.get("expired") for a in artifacts.get("artifacts",[]))
+                  if receipt_ok:
+                    results.append((label,"SKIP","recent successful run with delivery receipt; duplicate avoided"))
+                    print(f"SKIP {repo}/{workflow}: receipt confirmed")
+                    continue
+                  print(f"RECOVERY {repo}/{workflow}: successful run lacks receipt; dispatching recovery")
               endpoint=base+f"/actions/workflows/{workflow}/dispatches"
               payload={"ref":"main"}
               req=urllib.request.Request(endpoint,data=json.dumps(payload).encode(),headers={**headers,"Content-Type":"application/json"},method="POST")
