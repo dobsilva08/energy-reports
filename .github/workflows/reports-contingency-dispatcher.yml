@@ -2,7 +2,7 @@ name: Reports Contingency Dispatcher
 
 on:
   schedule:
-    - cron: '25 9 * * *' # 06:25 BRT
+    - cron: '35 9 * * *' # 06:35 BRT — after the scheduled reports
   workflow_dispatch:
     inputs:
       force:
