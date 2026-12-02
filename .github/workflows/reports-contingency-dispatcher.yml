@@ -5,11 +5,6 @@ on:
     - cron: '35,45,55 9 * * *' # 06:35, 06:45, 06:55 BRT
     - cron: '5 10 * * *' # 07:05 BRT — final recovery pass
   workflow_dispatch:
-    inputs:
-      force:
-        description: "Dispatch reports even if a recent scheduled run exists (use cautiously)"
-        type: boolean
-        default: false
 
 concurrency:
   group: reports-contingency-dispatch
@@ -32,7 +27,6 @@ jobs:
       - name: Dispatch missing reports safely and record results
         env:
           GH_TOKEN: ${{ secrets.REPORTS_DISPATCH_TOKEN }}
-          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -40,7 +34,6 @@ jobs:
           from zoneinfo import ZoneInfo
 
           token=os.environ["GH_TOKEN"]
-          force=os.environ.get("FORCE","false").lower()=="true"
           BRT=ZoneInfo("America/Sao_Paulo")
           now=datetime.datetime.now(BRT)
           if not (now.hour==6 and now.minute>=30 or now.hour==7 and now.minute<=30):
@@ -97,7 +90,7 @@ jobs:
                 print(f"SKIP {repo}/{workflow}: dispatch already attempted today")
                 continue
 
-              if latest and not force:
+              if latest:
                 receipt=read_receipt(base,latest,receipt_name) if latest.get("status")=="completed" else None
                 status=(receipt or {}).get("status")
                 if status=="DELIVERED":
@@ -122,9 +115,6 @@ jobs:
                 results.append((label,"REVIEW_NO_SAFE_RETRY",f"run {latest['id']} existe, mas não há recibo confiável DELIVERED/PARTIAL; evitando possível duplicidade"))
                 print(f"REVIEW {repo}/{workflow}: existing run without trustworthy receipt; no duplicate dispatch")
                 continue
-
-              if latest and force:
-                print(f"FORCE enabled for {repo}/{workflow}; bypassing receipt check")
 
               endpoint=base+f"/actions/workflows/{workflow}/dispatches"
               payload={"ref":"main"}
