@@ -90,5 +90,5 @@ def send_telegram(msg: str, preview=False):
         }
         os.makedirs("delivery", exist_ok=True)
         with open("delivery/telegram-delivery.jsonl", "a", encoding="utf-8") as f:
-            f.write(json.dumps(item, ensure_ascii=False) + "\\\\n")
+            f.write(json.dumps(item, ensure_ascii=False) + "\n")
     print(f"Telegram sent ({len(chunks)} message(s)).")
