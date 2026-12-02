@@ -106,7 +106,7 @@ def _record_energy_delivery(data):
     }
     os.makedirs("delivery", exist_ok=True)
     with open("delivery/telegram-delivery.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+        f.write(json.dumps(item, ensure_ascii=False) + "\n")
 
 
 
