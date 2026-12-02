@@ -86,18 +86,18 @@ jobs:
               runs=api_json(base+f"/actions/workflows/{workflow}/runs?per_page=100").get("workflow_runs",[])
               todays=[run for run in runs if run_date(run)==today and run.get("event") in ("schedule","workflow_dispatch")]
               active=[run for run in todays if run.get("status") in ("queued","in_progress")]
-              if active and not force:
+              if active:
                 results.append((label,"SKIP_ACTIVE",f"run {active[0]['id']} ainda está {active[0]['status']}"))
                 print(f"SKIP {repo}/{workflow}: active run {active[0]['id']}")
                 continue
 
               latest=max(todays,key=lambda run:run.get("created_at","")) if todays else None
-              if latest and not force:
-                if latest.get("event")=="workflow_dispatch":
-                  results.append((label,"SKIP_ATTEMPTED",f"workflow_dispatch já tentado hoje; run {latest['id']}; sem repetição automática"))
-                  print(f"SKIP {repo}/{workflow}: dispatch already attempted today")
-                  continue
+              if latest and latest.get("event")=="workflow_dispatch":
+                results.append((label,"SKIP_ATTEMPTED",f"workflow_dispatch já tentado hoje; run {latest['id']}; sem repetição automática"))
+                print(f"SKIP {repo}/{workflow}: dispatch already attempted today")
+                continue
 
+              if latest and not force:
                 receipt=read_receipt(base,latest,receipt_name) if latest.get("status")=="completed" else None
                 status=(receipt or {}).get("status")
                 if status=="DELIVERED":
