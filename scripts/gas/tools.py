@@ -90,4 +90,23 @@ def send_to_telegram(text: str, preview: bool = False) -> None:
         data=response.json()
     if response.status_code >= 400 or not data.get("ok"):
         raise RuntimeError(f"Telegram API error: {data}")
-    print("Telegram sent (HTML formatting preserved and normalized).")
+    _record_energy_delivery(data)
+
+
+def _record_energy_delivery(data):
+    result = data.get("result") or {}
+    item = {
+        "report_key": os.getenv("REPORT_ASSET", "unclassified"),
+        "method": "sendMessage",
+        "message_id": result.get("message_id"),
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "date_brt": datetime.now(BRT).date().isoformat(),
+        "run_id": os.getenv("GITHUB_RUN_ID"),
+        "repository": os.getenv("GITHUB_REPOSITORY"),
+    }
+    os.makedirs("delivery", exist_ok=True)
+    with open("delivery/telegram-delivery.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+
+
+
