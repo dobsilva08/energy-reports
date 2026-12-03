@@ -68,6 +68,30 @@ jobs:
                   return None
               return json.loads(archive.read(names[0]).decode("utf-8"))
 
+          def has_telegram_success_logs(base, run_id):
+              jobs = api_json(base + f"/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
+              markers = (
+                  "[ok] enviado", "[ok] sent", "relatório enviado ao telegram",
+                  "telegram preflight delivery confirmed", "telegram api confirmou",
+                  "envio para supergrupo migrado concluído", "envio fallback plain text concluído",
+                  "message_id",
+              )
+              for job in jobs:
+                  if not job.get("id"):
+                      continue
+                  try:
+                      req = urllib.request.Request(base + f"/actions/jobs/{job['id']}/logs", headers=headers)
+                      with urllib.request.urlopen(req, timeout=30) as response:
+                          archive = zipfile.ZipFile(io.BytesIO(response.read()))
+                      for name in archive.namelist():
+                          if name.endswith(".txt"):
+                              log = archive.read(name).decode("utf-8", errors="replace").lower()
+                              if any(marker in log for marker in markers):
+                                  return True, job.get("name", "unknown")
+                  except Exception as exc:
+                      print(f"Could not inspect logs for job {job.get('id')}: {exc}")
+              return False, None
+
           for label, repo, workflow, receipt_name in repos:
               base = f"https://api.github.com/repos/dobsilva08/{repo}"
               try:
@@ -117,6 +141,14 @@ jobs:
                       print(f"{label}: run {latest['id']} succeeded but no readable delivery receipt; attempting recovery")
                   elif latest and recent and latest.get("conclusion") != "success":
                       print(f"{label}: latest run {latest['id']} concluded {latest.get('conclusion')}; checking for partial evidence before recovery")
+
+                  if recent and latest and (receipt is None or str(receipt.get("status", "")).upper() not in ("DELIVERED", "PARTIAL", "FAILED")):
+                      has_evidence, evidence_job = has_telegram_success_logs(base, latest["id"])
+                      if has_evidence:
+                          detail = f"run {latest['id']} contains Telegram success evidence in job {evidence_job}; full resend held to prevent duplicates"
+                          results.append((label, "DELIVERY_EVIDENCE_HOLD", detail))
+                          print(f"{label}: {detail}")
+                          continue
 
                   endpoint = base + f"/actions/workflows/{workflow}/dispatches"
                   payload = {"ref": "main"}
