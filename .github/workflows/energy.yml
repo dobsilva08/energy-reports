@@ -60,19 +60,51 @@ jobs:
       - name: Run all daily reports and send to Telegram
         if: ${{ github.event.schedule == '2 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.preview == false) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'LIVE_TEST')) }}
         run: python scripts/run_energy.py
-      - name: Create delivery receipt
-        if: success() && (github.event.schedule == '2 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.preview == false) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'LIVE_TEST')))
+      - name: Create delivery receipt from Telegram API evidence
+        if: ${{ always() && (github.event.schedule == '2 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.preview == false) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'LIVE_TEST'))) }}
         run: |
           mkdir -p delivery
           python - <<'PY'
-          import json, os, datetime
-          now=datetime.datetime.now(datetime.timezone.utc)
-          json.dump({"report":"energy","status":"DELIVERED","timestamp_utc":now.isoformat(),"date_brt":now.astimezone(datetime.timezone(datetime.timedelta(hours=-3))).date().isoformat(),"run_id":os.getenv("GITHUB_RUN_ID"),"repository":os.getenv("GITHUB_REPOSITORY")},open("delivery/receipt.json","w"),indent=2)
+          import json, os
+          from datetime import datetime, timezone
+          from zoneinfo import ZoneInfo
+          path = "delivery/telegram-delivery.jsonl"
+          records = []
+          if os.path.exists(path):
+              with open(path, encoding="utf-8") as f:
+                  for line in f:
+                      try:
+                          item = json.loads(line)
+                          if item.get("date_brt") == datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat():
+                              records.append(item)
+                      except Exception:
+                          pass
+          expected_assets = ["Oil", "Natural Gas", "ULSD", "Jet Fuel", "Uranium", "Coal", "JKM LNG", "RBOB"]
+          delivered_assets = sorted({x.get("report_key") for x in records if x.get("report_key") in expected_assets})
+          missing_assets = [x for x in expected_assets if x not in delivered_assets]
+          status = "DELIVERED" if not missing_assets else ("PARTIAL" if delivered_assets else "FAILED")
+          now = datetime.now(timezone.utc)
+          receipt = {
+              "report": "energy",
+              "status": status,
+              "timestamp_utc": now.isoformat(),
+              "date_brt": now.astimezone(ZoneInfo("America/Sao_Paulo")).date().isoformat(),
+              "run_id": os.getenv("GITHUB_RUN_ID"),
+              "repository": os.getenv("GITHUB_REPOSITORY"),
+              "expected_assets": expected_assets,
+              "delivered_assets": delivered_assets,
+              "missing_assets": missing_assets,
+              "delivery_evidence": records
+          }
+          with open("delivery/receipt.json", "w", encoding="utf-8") as f:
+              json.dump(receipt, f, ensure_ascii=False, indent=2)
+          print("Delivery receipt:", status, len(delivered_assets), "/", len(expected_assets))
           PY
       - name: Upload delivery receipt
-        if: success() && (github.event.schedule == '2 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.preview == false) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'LIVE_TEST')))
+        if: ${{ always() && (github.event.schedule == '2 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.preview == false) || (github.event_name == 'push' && contains(github.event.head_commit.message, 'LIVE_TEST'))) }}
         uses: actions/upload-artifact@v4
         with:
           name: delivery-receipt-energy
           path: delivery/receipt.json
           retention-days: 30
+

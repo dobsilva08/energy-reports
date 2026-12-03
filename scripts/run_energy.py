@@ -33,7 +33,9 @@ def validate():
 def run_asset(name, script, args):
     print(f"\n===== {name} =====", flush=True)
     try:
-        return subprocess.run([sys.executable, script, *args], cwd=ROOT, env=os.environ.copy(), timeout=600).returncode == 0
+        child_env = os.environ.copy()
+        child_env["REPORT_ASSET"] = name
+        return subprocess.run([sys.executable, script, *args], cwd=ROOT, env=child_env, timeout=600).returncode == 0
     except subprocess.TimeoutExpired:
         print(f"TIMEOUT: {name} exceeded 10 minutes", flush=True)
         return False
