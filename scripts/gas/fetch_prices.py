@@ -11,6 +11,7 @@ Priority:
 import os
 import time
 import requests
+from datetime import datetime, timezone
 from typing import Dict
 
 EIA_KEY = os.environ.get("EIA_API_KEY", "").strip()
@@ -38,9 +39,18 @@ def fetch_from_eia() -> Dict[str, float]:
     if not series:
         raise RuntimeError("EIA returned empty series")
     # series[0]['data'] is list of [date, value], newest first typically
-    latest = series[0].get("data", [])[0]
+    rows = series[0].get("data", [])
+    if not rows or len(rows[0]) < 2:
+        raise RuntimeError("EIA returned no usable Henry Hub observation")
+    latest = rows[0]
+    observed = datetime.strptime(str(latest[0]), "%Y%m%d").date()
+    age_days = (datetime.now(timezone.utc).date() - observed).days
+    if age_days < 0 or age_days > 7:
+        raise RuntimeError(f"EIA Henry Hub observation is stale: {observed} ({age_days} days old)")
     value = float(latest[1])
-    return {"henry_hub_spot": round(value, 3), "front_month": round(value, 3), "unit": "USD/MMBtu"}
+    if value <= 0:
+        raise RuntimeError("EIA returned a non-positive Henry Hub price")
+    return {"henry_hub_spot": round(value, 3), "front_month": round(value, 3), "unit": "USD/MMBtu", "observed_at": observed.isoformat()}
 
 def fetch_from_alpha() -> Dict[str, float]:
     """
@@ -60,9 +70,16 @@ def fetch_from_alpha() -> Dict[str, float]:
     ts = j.get("Time Series (Daily)", {})
     if not ts:
         raise RuntimeError("AlphaVantage returned no time series for symbol")
-    latest = next(iter(ts.values()))
+    observed_key = next(iter(ts))
+    latest = ts[observed_key]
+    observed = datetime.strptime(observed_key, "%Y-%m-%d").date()
+    age_days = (datetime.now(timezone.utc).date() - observed).days
+    if age_days < 0 or age_days > 7:
+        raise RuntimeError(f"Alpha Vantage Henry Hub observation is stale: {observed} ({age_days} days old)")
     close = float(latest.get("4. close", 0.0))
-    return {"henry_hub_spot": round(close, 3), "front_month": round(close, 3), "unit": "USD/MMBtu"}
+    if close <= 0:
+        raise RuntimeError("Alpha Vantage returned a non-positive Henry Hub price")
+    return {"henry_hub_spot": round(close, 3), "front_month": round(close, 3), "unit": "USD/MMBtu", "observed_at": observed.isoformat()}
 
 def fetch_from_nasdaq() -> Dict[str, float]:
     """
