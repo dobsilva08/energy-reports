@@ -37,6 +37,7 @@ def build_context_block() -> str:
     parts = [
         f"- Henry Hub (spot): {prices.get('henry_hub_spot')} {prices.get('unit', 'USD/MMBtu')}",
         f"- Front-month future: {prices.get('front_month')} {prices.get('unit', 'USD/MMBtu')}",
+        f"- Data observada em: {prices.get('observed_at', 'N/D')} (não confundir com data de geração do relatório)",
         "- Estoques (EIA): ver weekly report (se EIA_API_KEY estiver disponível integrará automaticamente).",
         "- Produção (EUA/Marcellus/Powder River/Permian): tendência e rig counts (placeholder).",
         "- Demanda (geração elétrica, residen/al, industrial): sazonalidade importante (inverno/verão).",
