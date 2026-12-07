@@ -5,27 +5,18 @@ Priority:
  - EIA (if EIA_API_KEY set)
  - AlphaVantage (if ALPHA_VANTAGE_API_KEY set) [may require custom mapping]
  - NASDAQ Data Link (if NASDAQ_DATA_LINK_API_KEY set) - placeholder
- - Fallback: mock prices
+ - No synthetic fallback: fail explicitly when no provider returns valid data
 """
 
 import os
 import time
 import requests
-import random
 from typing import Dict
 
 EIA_KEY = os.environ.get("EIA_API_KEY", "").strip()
 ALPHA_KEY = os.environ.get("ALPHA_VANTAGE_API_KEY", "").strip()
 NASDAQ_KEY = os.environ.get("NASDAQ_DATA_LINK_API_KEY", "").strip()
 FRED_KEY = os.environ.get("FRED_API_KEY", "").strip()
-
-def _mock_prices() -> Dict[str, float]:
-    # deterministic-ish mock for development
-    base = 3.5 + random.random() * 2.5
-    hub = round(base, 3)           # Henry Hub (USD/MMBtu)
-    front_month = round(base + random.uniform(-0.2, 0.2), 3)
-    spot = hub
-    return {"henry_hub_spot": spot, "front_month": front_month, "unit": "USD/MMBtu"}
 
 def fetch_from_eia() -> Dict[str, float]:
     """
@@ -85,8 +76,7 @@ def fetch_from_nasdaq() -> Dict[str, float]:
 
 def fetch_prices() -> Dict[str, float]:
     """
-    Return dict: {'henry_hub_spot': float, 'front_month': float, 'unit': 'USD/MMBtu'}
-    Will attempt providers in order and fallback to mock.
+    Return validated provider data or fail explicitly; synthetic prices are forbidden.
     """
     # Try EIA
     try:
@@ -118,7 +108,5 @@ def fetch_prices() -> Dict[str, float]:
     except Exception as e:
         print("FRED fetch failed:", e)
 
-    # Final fallback: mock
-    print("Using mock gas prices (fallback)")
-    return _mock_prices()
+    raise RuntimeError("Natural Gas price unavailable: no provider returned valid real data; report blocked to prevent synthetic or stale prices.")
 
