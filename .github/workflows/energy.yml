@@ -17,6 +17,10 @@ on:
         description: "Run validation only (no secrets or Telegram delivery)"
         type: boolean
         default: false
+      run_contingency:
+        description: "Executar auditoria de contingência dos relatórios"
+        type: boolean
+        default: false
 
 concurrency:
   group: energy-daily
@@ -114,7 +118,7 @@ jobs:
           retention-days: 30
 
   dispatch:
-    if: ${{ github.event.schedule != '2 9 * * *' }}
+    if: ${{ contains(fromJSON('["35 9 * * *","45 9 * * *","55 9 * * *","5 10 * * *"]'), github.event.schedule) || (github.event_name == 'workflow_dispatch' && inputs.run_contingency == true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
