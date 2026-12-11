@@ -1,4 +1,5 @@
 name: Energy Reports — Daily
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.preview && 'PREVIEW - Energy Reports' || github.event_name == 'workflow_dispatch' && inputs.run_contingency && 'CONTINGENCY - Energy Reports' || 'Energy Reports' }}
 
 on:
   pull_request:
@@ -74,10 +75,10 @@ jobs:
           section = workflow.split(
               "- name: Verify delivery evidence and recover only missing reports", 1
           )[1]
-          marker = "          python - <<'PY'\\n"
+          marker = "          python - <<'PY'\n"
           if marker not in section:
               raise SystemExit("Could not locate contingency Python block")
-          source = section.split(marker, 1)[1].split("\\n          PY", 1)[0]
+          source = section.split(marker, 1)[1].split("\n          PY", 1)[0]
           source = textwrap.dedent(source)
           compile(source, "contingency_dispatcher.py", "exec")
           print("Contingency dispatcher syntax validation passed; code was not executed.")
@@ -199,6 +200,7 @@ jobs:
                   relevant = [
                       run for run in runs.get("workflow_runs", [])
                       if run.get("event") in ("schedule", "workflow_dispatch") and run.get("created_at")
+              and not (run.get("event") == "workflow_dispatch" and "preview" in str(run.get("display_title", "")).lower())
                   ]
                   latest = max(relevant, key=lambda run: run["created_at"]) if relevant else None
 
