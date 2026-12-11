@@ -172,87 +172,86 @@ jobs:
                   return None
               return json.loads(archive.read(names[0]).decode("utf-8"))
 
-          def has_telegram_success_logs(base, run_id):
-              jobs = api_json(base + f"/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
-              markers = (
-                  "[ok] enviado", "[ok] sent", "relatório enviado ao telegram",
-                  "telegram preflight delivery confirmed", "telegram api confirmou",
-                  "envio para supergrupo migrado concluído", "envio fallback plain text concluído",
-                  "message_id",
-              )
-              for job in jobs:
-                  if not job.get("id"):
-                      continue
-                  try:
-                      req = urllib.request.Request(base + f"/actions/jobs/{job['id']}/logs", headers=headers)
-                      with urllib.request.urlopen(req, timeout=30) as response:
-                          archive = zipfile.ZipFile(io.BytesIO(response.read()))
-                      for name in archive.namelist():
-                          if name.endswith(".txt"):
-                              log = archive.read(name).decode("utf-8", errors="replace").lower()
-                              if any(marker in log for marker in markers):
-                                  return True, job.get("name", "unknown")
-                  except Exception as exc:
-                      print(f"Could not inspect logs for job {job.get('id')}: {exc}")
-              return False, None
-
           for label, repo, workflow, receipt_name in repos:
               base = f"https://api.github.com/repos/dobsilva08/{repo}"
               try:
-                  runs = api_json(base + f"/actions/workflows/{workflow}/runs?per_page=30")
+                  # A failed API call is UNKNOWN, never proof that a report is missing.
+                  runs = api_json(base + f"/actions/workflows/{workflow}/runs?per_page=100")
                   relevant = [
                       run for run in runs.get("workflow_runs", [])
                       if run.get("event") in ("schedule", "workflow_dispatch") and run.get("created_at")
                   ]
                   latest = max(relevant, key=lambda run: run["created_at"]) if relevant else None
-                  recent = False
-                  receipt = None
 
                   if latest:
                       created = datetime.datetime.fromisoformat(latest["created_at"].replace("Z", "+00:00"))
-                      recent = datetime.timedelta(0) <= now - created <= window
-                      if recent and latest.get("status") == "in_progress":
-                          detail = f"run {latest['id']} still in progress; duplicate prevented"
+                      age = now - created
+                      if age < datetime.timedelta(0):
+                          detail = f"run {latest['id']} has a future timestamp; state UNKNOWN; no recovery"
+                          results.append((label, "UNKNOWN", detail))
+                          print(f"{label}: {detail}")
+                          continue
+                      recent = age <= window
+
+                      if recent and latest.get("status") in ("queued", "in_progress"):
+                          detail = f"run {latest['id']} is {latest.get('status')}; duplicate prevented"
                           results.append((label, "SKIP_ACTIVE", detail))
                           print(f"{label}: {detail}")
                           continue
-                      if recent and latest.get("status") == "completed":
+
+                      # Any recovery attempt today is a hard stop for later contingency windows.
+                      if recent and latest.get("event") == "workflow_dispatch":
+                          detail = f"recovery attempt already exists in run {latest['id']}; no repeat dispatch"
+                          results.append((label, "SKIP_ALREADY_DISPATCHED", detail))
+                          print(f"{label}: {detail}")
+                          continue
+
+                      if recent:
+                          if latest.get("status") != "completed":
+                              detail = f"run {latest['id']} is not completed; state UNKNOWN; no recovery"
+                              results.append((label, "UNKNOWN", detail))
+                              print(f"{label}: {detail}")
+                              continue
                           try:
                               receipt = read_receipt(base, latest["id"], receipt_name)
                           except Exception as exc:
-                              print(f"{label}: receipt could not be inspected: {exc}")
+                              detail = f"could not inspect receipt for run {latest['id']}: {str(exc)[:180]}; no recovery"
+                              results.append((label, "UNKNOWN", detail))
+                              print(f"{label}: {detail}")
+                              continue
 
-                  if recent and receipt:
-                      status = str(receipt.get("status", "")).upper()
-                      if status == "DELIVERED":
-                          detail = f"run {latest['id']} receipt status=DELIVERED; duplicate prevented"
-                          results.append((label, "SKIP_DELIVERED", detail))
-                          print(f"{label}: {detail}")
-                          continue
-                      if status == "PARTIAL":
-                          delivered = receipt.get("delivered_assets", receipt.get("delivered_components", "unknown"))
-                          detail = f"run {latest['id']} receipt status=PARTIAL; delivered={delivered}; automatic full resend held to prevent duplicates"
-                          results.append((label, "PARTIAL_HOLD", detail))
-                          print(f"{label}: {detail}")
-                          continue
-                      # FAILED receipt means the report explicitly confirms no complete delivery.
-                      if status == "FAILED":
-                          print(f"{label}: explicit FAILED receipt; attempting recovery")
-                      else:
-                          print(f"{label}: unrecognized receipt status={status!r}; treating as no delivery proof")
+                          if not receipt:
+                              detail = f"run {latest['id']} has no readable delivery receipt; state UNKNOWN; no recovery"
+                              results.append((label, "UNKNOWN", detail))
+                              print(f"{label}: {detail}")
+                              continue
 
-                  elif recent and latest and latest.get("conclusion") == "success" and receipt is None:
-                      print(f"{label}: run {latest['id']} succeeded but no readable delivery receipt; attempting recovery")
-                  elif latest and recent and latest.get("conclusion") != "success":
-                      print(f"{label}: latest run {latest['id']} concluded {latest.get('conclusion')}; checking for partial evidence before recovery")
+                          status = str(receipt.get("status", "")).upper()
+                          if status == "DELIVERED":
+                              detail = f"run {latest['id']} receipt confirms DELIVERED; duplicate prevented"
+                              results.append((label, "SKIP_DELIVERED", detail))
+                              print(f"{label}: {detail}")
+                              continue
+                          if status == "PARTIAL":
+                              delivered = receipt.get("delivered_assets", receipt.get("delivered_components", "unknown"))
+                              detail = f"run {latest['id']} receipt is PARTIAL; delivered={delivered}; manual/selective review required"
+                              results.append((label, "PARTIAL_HOLD", detail))
+                              print(f"{label}: {detail}")
+                              continue
+                          if status != "FAILED":
+                              detail = f"run {latest['id']} receipt status={status or 'missing'} is not authoritative; state UNKNOWN; no recovery"
+                              results.append((label, "UNKNOWN", detail))
+                              print(f"{label}: {detail}")
+                              continue
 
-                  if recent and latest and (receipt is None or str(receipt.get("status", "")).upper() not in ("DELIVERED", "PARTIAL", "FAILED")):
-                      has_evidence, evidence_job = has_telegram_success_logs(base, latest["id"])
-                      if has_evidence:
-                          detail = f"run {latest['id']} contains Telegram success evidence in job {evidence_job}; full resend held to prevent duplicates"
-                          results.append((label, "DELIVERY_EVIDENCE_HOLD", detail))
-                          print(f"{label}: {detail}")
-                          continue
+                          delivered = receipt.get("delivered_assets", receipt.get("delivered_components", []))
+                          evidence = receipt.get("delivery_evidence", [])
+                          if delivered or evidence:
+                              detail = f"run {latest['id']} says FAILED but contains delivery evidence; possible partial send; no recovery"
+                              results.append((label, "PARTIAL_HOLD", detail))
+                              print(f"{label}: {detail}")
+                              continue
+                          print(f"{label}: explicit FAILED receipt with no delivery evidence; recovery is eligible")
 
                   endpoint = base + f"/actions/workflows/{workflow}/dispatches"
                   payload = {"ref": "main"}
