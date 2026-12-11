@@ -154,8 +154,10 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import os, json, io, zipfile, urllib.request, datetime
+          import os, sys, json, io, zipfile, urllib.request, datetime
           from urllib.error import HTTPError
+          sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+          from contingency_policy import classify_receipt
 
           token = os.environ["GH_TOKEN"]
           repos = [
@@ -200,7 +202,7 @@ jobs:
                   relevant = [
                       run for run in runs.get("workflow_runs", [])
                       if run.get("event") in ("schedule", "workflow_dispatch") and run.get("created_at")
-              and not (run.get("event") == "workflow_dispatch" and "preview" in str(run.get("display_title", "")).lower())
+                      and not (run.get("event") == "workflow_dispatch" and "preview" in str(run.get("display_title", "")).lower())
                   ]
                   latest = max(relevant, key=lambda run: run["created_at"]) if relevant else None
 
@@ -220,9 +222,11 @@ jobs:
                           print(f"{label}: {detail}")
                           continue
 
-                      # Any recovery attempt today is a hard stop for later contingency windows.
-                      if recent and latest.get("event") == "workflow_dispatch":
-                          detail = f"recovery attempt already exists in run {latest['id']}; no repeat dispatch"
+                      # Only an explicitly named contingency run blocks later recovery windows.
+                      # Ordinary live workflow_dispatch runs are evaluated through their receipt.
+                      run_title = str(latest.get("display_title", "")).lower()
+                      if recent and latest.get("event") == "workflow_dispatch" and "contingency" in run_title:
+                          detail = f"contingency attempt already exists in run {latest['id']}; no repeat dispatch"
                           results.append((label, "SKIP_ALREADY_DISPATCHED", detail))
                           print(f"{label}: {detail}")
                           continue
@@ -247,32 +251,13 @@ jobs:
                               print(f"{label}: {detail}")
                               continue
 
-                          status = str(receipt.get("status", "")).upper()
-                          if status == "DELIVERED":
-                              detail = f"run {latest['id']} receipt confirms DELIVERED; duplicate prevented"
-                              results.append((label, "SKIP_DELIVERED", detail))
+                          decision, explanation = classify_receipt(receipt)
+                          if decision != "RECOVERY_ELIGIBLE":
+                              detail = f"run {latest['id']}: {explanation}; no recovery"
+                              results.append((label, decision, detail))
                               print(f"{label}: {detail}")
                               continue
-                          if status == "PARTIAL":
-                              delivered = receipt.get("delivered_assets", receipt.get("delivered_components", "unknown"))
-                              detail = f"run {latest['id']} receipt is PARTIAL; delivered={delivered}; manual/selective review required"
-                              results.append((label, "PARTIAL_HOLD", detail))
-                              print(f"{label}: {detail}")
-                              continue
-                          if status != "FAILED":
-                              detail = f"run {latest['id']} receipt status={status or 'missing'} is not authoritative; state UNKNOWN; no recovery"
-                              results.append((label, "UNKNOWN", detail))
-                              print(f"{label}: {detail}")
-                              continue
-
-                          delivered = receipt.get("delivered_assets", receipt.get("delivered_components", []))
-                          evidence = receipt.get("delivery_evidence", [])
-                          if delivered or evidence:
-                              detail = f"run {latest['id']} says FAILED but contains delivery evidence; possible partial send; no recovery"
-                              results.append((label, "PARTIAL_HOLD", detail))
-                              print(f"{label}: {detail}")
-                              continue
-                          print(f"{label}: explicit FAILED receipt with no delivery evidence; recovery is eligible")
+                          print(f"{label}: {explanation}; recovery is eligible")
 
                   endpoint = base + f"/actions/workflows/{workflow}/dispatches"
                   payload = {"ref": "main"}
