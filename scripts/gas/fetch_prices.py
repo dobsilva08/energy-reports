@@ -9,6 +9,7 @@ Priority:
 """
 
 import os
+import math
 import time
 import requests
 from datetime import datetime, timezone
@@ -41,8 +42,8 @@ def parse_eia_v2_response(data: Dict, now=None) -> Dict[str, float]:
         raise RuntimeError(f"EIA Henry Hub observation is stale: {observed} ({age_days} days old)")
 
     value = float(value_raw)
-    if not (value > 0):
-        raise RuntimeError("EIA returned a non-positive Henry Hub price")
+    if not math.isfinite(value) or value <= 0:
+        raise RuntimeError("EIA returned a non-positive or non-finite Henry Hub price")
 
     return {
         "henry_hub_spot": round(value, 3),
