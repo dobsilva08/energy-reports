@@ -19,38 +19,66 @@ ALPHA_KEY = os.environ.get("ALPHA_VANTAGE_API_KEY", "").strip()
 NASDAQ_KEY = os.environ.get("NASDAQ_DATA_LINK_API_KEY", "").strip()
 FRED_KEY = os.environ.get("FRED_API_KEY", "").strip()
 
-def fetch_from_eia() -> Dict[str, float]:
-    """
-    Try EIA API (Natural Gas Weekly or Daily). Example endpoint:
-    https://api.eia.gov/series/?api_key=YOUR_KEY&series_id=NG.RNGWHHD.D
-    (That series id is just illustrative; user must adapt to their dataset)
-    """
-    if not EIA_KEY:
-        raise RuntimeError("EIA_API_KEY not set")
-    # Example: weekly Henry Hub spot price series id in EIA: NATURAL GAS SPOT PRICE??
-    # This is illustrative — adapt series_id to the one you have access to.
-    series_id = os.getenv("EIA_SERIES_ID", "NG.RNGWHHD.D")  # fallback placeholder
-    url = "https://api.eia.gov/series/"
-    params = {"api_key": EIA_KEY, "series_id": series_id}
-    r = requests.get(url, params=params, timeout=20)
-    r.raise_for_status()
-    data = r.json()
-    series = data.get("series", [])
-    if not series:
-        raise RuntimeError("EIA returned empty series")
-    # series[0]['data'] is list of [date, value], newest first typically
-    rows = series[0].get("data", [])
-    if not rows or len(rows[0]) < 2:
-        raise RuntimeError("EIA returned no usable Henry Hub observation")
+def parse_eia_v2_response(data: Dict, now=None) -> Dict[str, float]:
+    """Parse and validate the latest Henry Hub daily spot observation from EIA API v2."""
+    response = data.get("response", {}) if isinstance(data, dict) else {}
+    rows = response.get("data", []) if isinstance(response, dict) else []
+    if not rows:
+        raise RuntimeError("EIA returned no usable Henry Hub observations")
+
+    # Sort explicitly: do not assume the provider's default row order.
+    rows = sorted(rows, key=lambda row: str(row.get("period", "")), reverse=True)
     latest = rows[0]
-    observed = datetime.strptime(str(latest[0]), "%Y%m%d").date()
-    age_days = (datetime.now(timezone.utc).date() - observed).days
+    period = str(latest.get("period", ""))
+    value_raw = latest.get("value")
+    if not period or value_raw in (None, ""):
+        raise RuntimeError("EIA observation is missing period or value")
+
+    observed = datetime.strptime(period, "%Y-%m-%d").date()
+    today = (now or datetime.now(timezone.utc)).date()
+    age_days = (today - observed).days
     if age_days < 0 or age_days > 7:
         raise RuntimeError(f"EIA Henry Hub observation is stale: {observed} ({age_days} days old)")
-    value = float(latest[1])
-    if value <= 0:
+
+    value = float(value_raw)
+    if not (value > 0):
         raise RuntimeError("EIA returned a non-positive Henry Hub price")
-    return {"henry_hub_spot": round(value, 3), "front_month": round(value, 3), "unit": "USD/MMBtu", "observed_at": observed.isoformat()}
+
+    return {
+        "henry_hub_spot": round(value, 3),
+        "front_month": round(value, 3),
+        "unit": "USD/MMBtu",
+        "observed_at": observed.isoformat(),
+    }
+
+
+def fetch_from_eia() -> Dict[str, float]:
+    """Fetch daily Henry Hub spot price using the current EIA API v2 route."""
+    if not EIA_KEY:
+        raise RuntimeError("EIA_API_KEY not set")
+
+    configured_series = os.getenv("EIA_SERIES_ID", "RNGWHHD").strip()
+    # Accept the former v1 identifier for compatibility, but query the v2 facet.
+    if configured_series == "NG.RNGWHHD.D":
+        configured_series = "RNGWHHD"
+    if configured_series != "RNGWHHD":
+        raise RuntimeError(
+            f"Unsupported EIA_SERIES_ID={configured_series!r}; expected Henry Hub series RNGWHHD"
+        )
+
+    url = "https://api.eia.gov/v2/natural-gas/pri/fut/data/"
+    params = {
+        "api_key": EIA_KEY,
+        "frequency": "daily",
+        "data[0]": "value",
+        "facets[series][]": "RNGWHHD",
+        "sort[0][column]": "period",
+        "sort[0][direction]": "desc",
+        "length": 5,
+    }
+    response = requests.get(url, params=params, timeout=20)
+    response.raise_for_status()
+    return parse_eia_v2_response(response.json())
 
 def fetch_from_alpha() -> Dict[str, float]:
     """
