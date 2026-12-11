@@ -18,3 +18,20 @@ def classify_receipt(receipt):
     if delivered or evidence:
         return "PARTIAL_HOLD", "FAILED receipt contains delivery evidence"
     return "RECOVERY_ELIGIBLE", "explicit FAILED receipt has no delivery evidence"
+
+def is_preview_run(run):
+    """Identify validation-only manual runs that must not affect delivery recovery."""
+    return (
+        isinstance(run, dict)
+        and run.get("event") == "workflow_dispatch"
+        and "preview" in str(run.get("display_title", "")).lower()
+    )
+
+
+def is_contingency_attempt(run):
+    """Only a deliberately named contingency dispatch blocks later windows."""
+    return (
+        isinstance(run, dict)
+        and run.get("event") == "workflow_dispatch"
+        and "contingency" in str(run.get("display_title", "")).lower()
+    )
