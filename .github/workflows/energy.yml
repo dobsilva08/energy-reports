@@ -83,6 +83,9 @@ jobs:
           compile(source, "contingency_dispatcher.py", "exec")
           print("Contingency dispatcher syntax validation passed; code was not executed.")
           PY
+      - name: Test contingency recovery policy (no network or dispatch)
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.preview == true) }}
+        run: python -m unittest discover -s tests -v
       - name: Static validation (no secrets or Telegram delivery)
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.preview == true) }}
         run: python scripts/run_energy.py --preview
