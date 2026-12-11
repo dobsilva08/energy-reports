@@ -160,7 +160,7 @@ jobs:
           import os, sys, json, io, zipfile, urllib.request, datetime
           from urllib.error import HTTPError
           sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
-          from contingency_policy import classify_receipt
+          from contingency_policy import classify_receipt, is_preview_run, is_contingency_attempt
 
           token = os.environ["GH_TOKEN"]
           repos = [
@@ -205,7 +205,7 @@ jobs:
                   relevant = [
                       run for run in runs.get("workflow_runs", [])
                       if run.get("event") in ("schedule", "workflow_dispatch") and run.get("created_at")
-                      and not (run.get("event") == "workflow_dispatch" and "preview" in str(run.get("display_title", "")).lower())
+                      and not is_preview_run(run)
                   ]
                   latest = max(relevant, key=lambda run: run["created_at"]) if relevant else None
 
@@ -227,8 +227,7 @@ jobs:
 
                       # Only an explicitly named contingency run blocks later recovery windows.
                       # Ordinary live workflow_dispatch runs are evaluated through their receipt.
-                      run_title = str(latest.get("display_title", "")).lower()
-                      if recent and latest.get("event") == "workflow_dispatch" and "contingency" in run_title:
+                      if recent and is_contingency_attempt(latest):
                           detail = f"contingency attempt already exists in run {latest['id']}; no repeat dispatch"
                           results.append((label, "SKIP_ALREADY_DISPATCHED", detail))
                           print(f"{label}: {detail}")
