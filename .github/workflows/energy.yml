@@ -63,6 +63,25 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+      - name: Validate contingency dispatcher syntax (no network or dispatch)
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.preview == true) }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import textwrap
+
+          workflow = Path(".github/workflows/energy.yml").read_text(encoding="utf-8")
+          section = workflow.split(
+              "- name: Verify delivery evidence and recover only missing reports", 1
+          )[1]
+          marker = "          python - <<'PY'\\n"
+          if marker not in section:
+              raise SystemExit("Could not locate contingency Python block")
+          source = section.split(marker, 1)[1].split("\\n          PY", 1)[0]
+          source = textwrap.dedent(source)
+          compile(source, "contingency_dispatcher.py", "exec")
+          print("Contingency dispatcher syntax validation passed; code was not executed.")
+          PY
       - name: Static validation (no secrets or Telegram delivery)
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.preview == true) }}
         run: python scripts/run_energy.py --preview
