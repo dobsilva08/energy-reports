@@ -20,37 +20,48 @@ NASDAQ_KEY = os.environ.get("NASDAQ_DATA_LINK_API_KEY", "").strip()
 FRED_KEY = os.environ.get("FRED_API_KEY", "").strip()
 
 def fetch_from_eia() -> Dict[str, float]:
-    """
-    Try EIA API (Natural Gas Weekly or Daily). Example endpoint:
-    https://api.eia.gov/series/?api_key=YOUR_KEY&series_id=NG.RNGWHHD.D
-    (That series id is just illustrative; user must adapt to their dataset)
-    """
+    """Fetch the latest Henry Hub daily spot observation from EIA API v2."""
     if not EIA_KEY:
         raise RuntimeError("EIA_API_KEY not set")
-    # Example: weekly Henry Hub spot price series id in EIA: NATURAL GAS SPOT PRICE??
-    # This is illustrative — adapt series_id to the one you have access to.
-    series_id = os.getenv("EIA_SERIES_ID", "NG.RNGWHHD.D")  # fallback placeholder
-    url = "https://api.eia.gov/series/"
-    params = {"api_key": EIA_KEY, "series_id": series_id}
-    r = requests.get(url, params=params, timeout=20)
-    r.raise_for_status()
-    data = r.json()
-    series = data.get("series", [])
-    if not series:
-        raise RuntimeError("EIA returned empty series")
-    # series[0]['data'] is list of [date, value], newest first typically
-    rows = series[0].get("data", [])
-    if not rows or len(rows[0]) < 2:
-        raise RuntimeError("EIA returned no usable Henry Hub observation")
-    latest = rows[0]
-    observed = datetime.strptime(str(latest[0]), "%Y%m%d").date()
-    age_days = (datetime.now(timezone.utc).date() - observed).days
-    if age_days < 0 or age_days > 7:
-        raise RuntimeError(f"EIA Henry Hub observation is stale: {observed} ({age_days} days old)")
-    value = float(latest[1])
-    if value <= 0:
-        raise RuntimeError("EIA returned a non-positive Henry Hub price")
-    return {"henry_hub_spot": round(value, 3), "front_month": round(value, 3), "unit": "USD/MMBtu", "observed_at": observed.isoformat()}
+
+    url = "https://api.eia.gov/v2/natural-gas/pri/fut/data/"
+    params = {
+        "api_key": EIA_KEY,
+        "frequency": "daily",
+        "data[0]": "value",
+        "facets[series][]": os.getenv("EIA_SERIES_ID", "RNGWHHD"),
+        "sort[0][column]": "period",
+        "sort[0][direction]": "desc",
+        "offset": 0,
+        "length": 5,
+    }
+    response = requests.get(url, params=params, timeout=25)
+    response.raise_for_status()
+    payload = response.json()
+    rows = payload.get("response", {}).get("data", [])
+    if not rows:
+        raise RuntimeError("EIA API v2 returned no Henry Hub observations")
+
+    for row in rows:
+        period = row.get("period")
+        raw_value = row.get("value")
+        if not period or raw_value in (None, ""):
+            continue
+        observed = datetime.strptime(str(period), "%Y-%m-%d").date()
+        age_days = (datetime.now(timezone.utc).date() - observed).days
+        if age_days < 0 or age_days > 7:
+            raise RuntimeError(f"EIA Henry Hub observation is stale: {observed} ({age_days} days old)")
+        value = float(raw_value)
+        if value <= 0:
+            raise RuntimeError("EIA returned a non-positive Henry Hub price")
+        return {
+            "henry_hub_spot": round(value, 3),
+            "front_month": round(value, 3),
+            "unit": "USD/MMBtu",
+            "observed_at": observed.isoformat(),
+        }
+
+    raise RuntimeError("EIA API v2 returned no usable Henry Hub observation")
 
 def fetch_from_alpha() -> Dict[str, float]:
     """
