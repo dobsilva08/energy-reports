@@ -8,9 +8,6 @@ on:
   schedule:
     - cron: "2 9 * * *" # 06:02 BRT — daily Energy report
     - cron: "35 9 * * *" # 06:35 BRT — contingency audit
-    - cron: "45 9 * * *" # 06:45 BRT — contingency audit
-    - cron: "55 9 * * *" # 06:55 BRT — contingency audit
-    - cron: "5 10 * * *" # 07:05 BRT — final recovery pass
   workflow_dispatch:
     inputs:
       preview:
@@ -118,7 +115,7 @@ jobs:
           retention-days: 30
 
   dispatch:
-    if: ${{ contains(fromJSON('["35 9 * * *","45 9 * * *","55 9 * * *","5 10 * * *"]'), github.event.schedule) || (github.event_name == 'workflow_dispatch' && inputs.run_contingency == true) }}
+    if: ${{ github.event.schedule == '35 9 * * *' || (github.event_name == 'workflow_dispatch' && inputs.run_contingency == true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -142,7 +139,6 @@ jobs:
               ("Energy", "energy-reports", "energy.yml", "delivery-receipt-energy"),
               ("Metals", "metals-reports", "run-metals.yml", "delivery-receipt-metals"),
               ("On-Chain", "onchain-telegram-reporter", "run-onchain.yml", "delivery-receipt-onchain"),
-              ("Bonds", "bonds-reports", "bonds_unified.yml", "delivery-receipt-bonds"),
               ("On-Chain Intelligence", "onchain-telegram-reporter", "onchain-intelligence.yml", "delivery-receipt-btc-intelligence"),
           ]
           now = datetime.datetime.now(datetime.timezone.utc)
@@ -216,11 +212,17 @@ jobs:
                           results.append((label, "SKIP_ACTIVE", detail))
                           print(f"{label}: {detail}")
                           continue
+                      inspection_error = False
                       if recent and latest.get("status") == "completed":
                           try:
                               receipt = read_receipt(base, latest["id"], receipt_name)
                           except Exception as exc:
-                              print(f"{label}: receipt could not be inspected: {exc}")
+                              inspection_error = True
+                              detail = f"run {latest['id']} receipt inspection failed ({type(exc).__name__}: {exc}); no dispatch to prevent duplicates"
+                              results.append((label, "INSPECTION_ERROR_HOLD", detail))
+                              print(f"{label}: {detail}")
+                      if inspection_error:
+                          continue
 
                   if recent and receipt:
                       status = str(receipt.get("status", "")).upper()
@@ -242,7 +244,10 @@ jobs:
                           print(f"{label}: unrecognized receipt status={status!r}; treating as no delivery proof")
 
                   elif recent and latest and latest.get("conclusion") == "success" and receipt is None:
-                      print(f"{label}: run {latest['id']} succeeded but no readable delivery receipt; attempting recovery")
+                      detail = f"run {latest['id']} succeeded but its receipt is absent; manual reconciliation required, automatic resend blocked"
+                      results.append((label, "RECEIPT_MISSING_HOLD", detail))
+                      print(f"{label}: {detail}")
+                      continue
                   elif latest and recent and latest.get("conclusion") != "success":
                       print(f"{label}: latest run {latest['id']} concluded {latest.get('conclusion')}; checking for partial evidence before recovery")
 
