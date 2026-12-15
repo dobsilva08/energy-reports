@@ -24,6 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: write
   contents: read
 
 jobs:
@@ -119,15 +120,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Validate dispatch token
+      - name: Verify Energy delivery evidence and recover only safe missing runs
         env:
-          REPORTS_DISPATCH_TOKEN: ${{ secrets.REPORTS_DISPATCH_TOKEN }}
-        run: |
-          test -n "$REPORTS_DISPATCH_TOKEN" || { echo "::error::Missing REPORTS_DISPATCH_TOKEN"; exit 1; }
-
-      - name: Verify delivery evidence and recover only missing reports
-        env:
-          GH_TOKEN: ${{ secrets.REPORTS_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -135,11 +130,11 @@ jobs:
           from urllib.error import HTTPError
 
           token = os.environ["GH_TOKEN"]
+          # This watchdog audits only its own repository. Other reports have
+          # their own local watchdogs/monitoring; cross-repository tokens caused
+          # HTTP 401 errors and unsafe duplicate dispatches.
           repos = [
               ("Energy", "energy-reports", "energy.yml", "delivery-receipt-energy"),
-              ("Metals", "metals-reports", "run-metals.yml", "delivery-receipt-metals"),
-              ("On-Chain", "onchain-telegram-reporter", "run-onchain.yml", "delivery-receipt-onchain"),
-              ("On-Chain Intelligence", "onchain-telegram-reporter", "onchain-intelligence.yml", "delivery-receipt-btc-intelligence"),
           ]
           now = datetime.datetime.now(datetime.timezone.utc)
           window = datetime.timedelta(hours=2)
